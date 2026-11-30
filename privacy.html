@@ -4,30 +4,71 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy Policy · Stashday</title>
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#f2edee">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090608">
 <link rel="icon" type="image/png" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,300..800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light;--bg:#f2edee;--card:#ffffff;--ink:#2a1b20;--muted:#6d5d61;--line:#e2d8da;--accent:#a8243a}
+:root{
+  color-scheme:dark;
+  --bg:#090608;
+  --surface:#140f12;
+  --surface-2:#1c1418;
+  --border:rgba(255,235,238,0.09);
+  --ink:#fbf6f7;
+  --muted:#a6959a;
+  --gold:#e8c584;
+  --gold-bright:#f5dca8;
+  --accent:#ff6b86;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:'Bricolage Grotesque',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-variation-settings:'opsz' 14;line-height:1.6;font-size:15.5px;-webkit-font-smoothing:antialiased}
-main{max-width:680px;margin:0 auto;padding:calc(24px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left))}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
-h1{font-size:26px;margin:0 0 4px;letter-spacing:-.02em;font-variation-settings:'opsz' 48}
-h2{font-size:17px;margin:24px 0 6px;letter-spacing:-.01em}
+html,body{
+  margin:0;min-height:100%;background:var(--bg);color:var(--ink);
+  font-family:'Bricolage Grotesque',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  font-variation-settings:'opsz' 14;line-height:1.65;font-size:15.5px;-webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(600px circle at 50% 6%,rgba(184,29,56,.18) 0%,rgba(184,29,56,.04) 42%,transparent 72%),
+    radial-gradient(460px circle at 82% 80%,rgba(232,197,132,.05) 0%,transparent 65%);
+}
+main{
+  position:relative;z-index:1;max-width:680px;margin:0 auto;
+  padding:calc(22px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+}
+@media(max-width:360px){
+  main{padding-left:calc(12px + env(safe-area-inset-left));padding-right:calc(12px + env(safe-area-inset-right))}
+}
+.eyebrow{font-size:10px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--gold);margin-bottom:4px}
+.card{
+  background:linear-gradient(165deg,var(--surface-2) 0%,var(--surface) 100%);
+  border:1px solid var(--border);border-radius:22px;padding:24px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 16px 36px -18px rgba(0,0,0,.88);
+}
+@media(max-width:360px){.card{padding:16px;border-radius:18px}}
+h1{font-size:27px;margin:0 0 4px;letter-spacing:-.025em;font-variation-settings:'opsz' 48;color:var(--ink)}
+h2{font-size:16.5px;margin:24px 0 6px;letter-spacing:-.01em;color:var(--gold-bright)}
+p,li{color:var(--ink)}
+b{color:var(--gold-bright)}
 .muted{color:var(--muted);font-size:14px}
-a{color:var(--accent)}
-.back{display:inline-flex;align-items:center;min-height:44px;padding:6px 0;margin-bottom:8px;font-weight:600;text-decoration:none}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--gold-bright);text-underline-offset:3px}
+a:hover{color:#ffffff}
+.back{
+  display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 2px;
+  margin-bottom:10px;font-weight:650;font-size:14px;color:var(--gold);text-decoration:none;
+}
+.back:hover{color:var(--gold-bright);text-decoration:underline}
+:focus-visible{outline:2px solid var(--gold-bright);outline-offset:2px}
 </style>
 </head>
 <body>
 <main>
   <a class="back" href="/">← Back to Stashday</a>
   <div class="card">
+    <div class="eyebrow">PRIVATE VAULT</div>
     <h1>Privacy Policy</h1>
     <div class="muted">Effective 25 November 2026</div>
 
@@ -48,7 +89,7 @@ a{color:var(--accent)}
     <p>Stashday has no ads, no analytics and no tracking. We don’t sell or share your information, and we don’t use it for anything except showing it back to you.</p>
 
     <h2>Network requests</h2>
-    <p>The app downloads its own files, a typeface from Google Fonts and, for sync, the Firebase libraries from Google. Like any website, those servers receive standard technical information such as your IP address.</p>
+    <p>The app downloads its own files, typefaces from Google Fonts and, for sync, the Firebase libraries from Google. Like any website, those servers receive standard technical information such as your IP address.</p>
 
     <h2 id="delete">Deleting your data and account</h2>
     <p>In the app, <b>Settings → Delete my cloud copy</b> removes your synced data from the database. <b>Settings → Erase everything</b> deletes it on your device too, and in the cloud if you’re signed in. Without sync, uninstalling the app or clearing its storage removes everything.</p>

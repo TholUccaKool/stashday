@@ -7,13 +7,22 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#f2edee",
-  "theme_color": "#f2edee",
+  "background_color": "#090608",
+  "theme_color": "#090608",
   "categories": ["finance", "productivity"],
   "lang": "en",
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Stash Payday",
+      "short_name": "Stash Payday",
+      "description": "Slide to stash your monthly payday transfer",
+      "url": "/?action=payday",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }
