@@ -2,22 +2,26 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy Policy · Stashday</title>
-<meta name="theme-color" content="#0f766e">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f2edee">
 <link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,300..800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f5f4f0;--card:#fff;--ink:#15171c;--muted:#6a6f78;--line:#e6e3dc;--accent:#0f766e}
-@media (prefers-color-scheme:dark){:root{--bg:#0e1012;--card:#171a1e;--ink:#eceef1;--muted:#99a0a9;--line:#272b31;--accent:#2cc5b0}}
+:root{color-scheme:light;--bg:#f2edee;--card:#ffffff;--ink:#2a1b20;--muted:#6d5d61;--line:#e2d8da;--accent:#a8243a}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.6;font-size:16px}
-main{max-width:680px;margin:0 auto;padding:28px 18px 48px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px}
-h1{font-size:26px;margin:0 0 4px;letter-spacing:-.02em}
-h2{font-size:17px;margin:24px 0 6px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Bricolage Grotesque',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-variation-settings:'opsz' 14;line-height:1.6;font-size:15.5px;-webkit-font-smoothing:antialiased}
+main{max-width:680px;margin:0 auto;padding:calc(24px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+h1{font-size:26px;margin:0 0 4px;letter-spacing:-.02em;font-variation-settings:'opsz' 48}
+h2{font-size:17px;margin:24px 0 6px;letter-spacing:-.01em}
 .muted{color:var(--muted);font-size:14px}
 a{color:var(--accent)}
-.back{display:inline-block;margin-bottom:14px;font-weight:600;text-decoration:none}
+.back{display:inline-flex;align-items:center;min-height:44px;padding:6px 0;margin-bottom:8px;font-weight:600;text-decoration:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -57,7 +61,7 @@ a{color:var(--accent)}
     <p>If this policy changes, the new version will be posted on this page with a new effective date.</p>
 
     <h2>Contact</h2>
-    <p>Questions? Open an issue at <a href="https://github.com/TholUccaKool/stashday/issues">github.com/TholUccaKool/stashday/issues</a>.</p>
+    <p>Questions? Open an issue at <a href="https://github.com/TholUccaKool/stashday/issues" target="_blank" rel="noopener">github.com/TholUccaKool/stashday/issues</a>.</p>
   </div>
 </main>
 </body>
