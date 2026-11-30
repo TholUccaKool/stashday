@@ -1072,7 +1072,7 @@ if (HOSTS.includes(location.hostname)) {
     ]);
     const app = initializeApp({
       apiKey: 'AIzaSyDkxC_7BITxMKbcoYBzQnC-oAIoDxsrhWM',
-      authDomain: 'stashday-1ead7.firebaseapp.com',
+      authDomain: location.hostname === 'stashday.vercel.app' ? 'stashday.vercel.app' : 'stashday-1ead7.firebaseapp.com',
       projectId: 'stashday-1ead7',
       storageBucket: 'stashday-1ead7.firebasestorage.app',
       messagingSenderId: '229276556189',
