@@ -1231,10 +1231,14 @@ function showUpdateBar(on) {
   bar.hidden = !on;
 }
 
-/* Take the update: tell the waiting worker to start, then reload once it has. */
-function applyUpdate() {
-  if (!SW.waiting) return;
-  if (!mayReload(sessionStorage, Date.now())) { showUpdateBar(true); return; }
+/* Take the update: tell the waiting worker to start, then reload once it has.
+   `manual` means the person pressed Update, so it always goes through — the
+   loop guard is only there to stop automatic reloads running away. */
+function applyUpdate(manual) {
+  if (!SW.waiting) { if (manual) toast('You’re on the latest version'); return; }
+  const now = Date.now();
+  if (!manual && !mayReload(sessionStorage, now)) { showUpdateBar(true); return; }
+  if (manual) { try { sessionStorage.setItem('stashday.updatedAt', String(now)); } catch (_) {} }
   SW.asked = true;
   showUpdateBar(false);
   try { SW.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) { SW.asked = false; }
@@ -2365,14 +2369,15 @@ document.addEventListener('click', e => {
     }
     case 'addBig': { S.big.push({ id: uid(), name: '', amount: 0, month: addMonths(cur, 1) }); save(); render(); const ins = document.querySelectorAll('.planrow input[data-k="name"]'); const l = ins[ins.length - 1]; if (l) l.focus(); return; }
     case 'install': return runInstall();
-    case 'applyUpdate': return applyUpdate();
+    case 'applyUpdate': return applyUpdate(true);
     case 'laterUpdate': return showUpdateBar(false);
     case 'checkUpdate': {
       if (!swSupported()) return toast('Updates need the installed app or https');
       toast('Checking…');
       return checkForUpdate(true).then(() => setTimeout(() => {
         readVersion();
-        toast(SW.waiting ? 'Update ready' : 'You’re on the latest version');
+        if (SW.waiting) { toast('Update ready'); showUpdateBar(true); }
+        else toast('You’re on the latest version');
       }, 1200));
     }
     case 'backup': return backup();

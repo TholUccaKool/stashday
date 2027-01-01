@@ -72,6 +72,16 @@ test('a second update reload in quick succession is refused', () => {
   assert.equal(pwa.mayReload(s, t0 + 30_001), true);
 });
 
+test('pressing Update always applies it; only automatic reloads are guarded', () => {
+  const fn = SRC.split('function applyUpdate(manual)')[1].split('\n}')[0];
+  assert.match(fn, /if \(!manual && !mayReload\(/, 'the loop guard is skipped for a deliberate tap');
+  assert.match(SRC, /case 'applyUpdate': return applyUpdate\(true\);/, 'the button passes manual');
+  // the quiet path must stay guarded
+  const ready = SRC.split('function updateReady(worker)')[1].split('\n}')[0];
+  assert.match(ready, /applyUpdate\(\);/, 'automatic updates go through the guard');
+  assert.ok(!/applyUpdate\(true\)/.test(ready), 'automatic updates never bypass the guard');
+});
+
 test('a missing sessionStorage does not block an update', () => {
   const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
   assert.equal(pwa.mayReload(broken, Date.now()), true);
