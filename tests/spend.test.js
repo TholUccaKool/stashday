@@ -49,18 +49,19 @@ const {
   cycleStartFor, loadsInCycle, budgetCentsFor, addLoad, setLoad, removeLoad, restoreLoad
 } = spend;
 
-/* A state with a vault in it, so every test can prove the vault is left alone. */
+/* A made-up state with a vault in it, so every test can prove the vault is left
+   alone. The figures are invented for the tests — this file is public. */
 const VAULT_MOVES = [
-  { id: 'v1', date: '2026-11-01', t: 1, type: 'transfer', amount: 525, month: '2026-11', note: '' },
-  { id: 'v2', date: '2026-11-27', t: 2, type: 'out', amount: 20.5, note: 'in-game' },
-  { id: 'v3', date: '2026-12-05', t: 3, type: 'add', amount: 295.5, note: 'bonus' }
+  { id: 'v1', date: '2026-11-01', t: 1, type: 'transfer', amount: 400, month: '2026-11', note: '' },
+  { id: 'v2', date: '2026-11-27', t: 2, type: 'out', amount: 25, note: 'sample take-out' },
+  { id: 'v3', date: '2026-12-05', t: 3, type: 'add', amount: 200, note: 'sample add' }
 ];
 const st = (over = {}) => ({
   payDay: 5, spendBudget: 175, spends: [], spendLoads: [], spendDeleted: [],
-  startBalance: 500, goal: { name: 'Fold 8', price: 1600, targetMonth: '2027-01' },
-  big: [{ id: 'b1', name: 'Marathon trip', amount: 300, month: '2026-12' }],
-  months: { '2026-12': { items: [{ id: 't1', emoji: '☕', name: 'Coffee', amount: 77.5 }], received: true } },
-  moves: VAULT_MOVES.map(m => ({ ...m })), income: 700,
+  startBalance: 500, goal: { name: 'Sample goal', price: 1200, targetMonth: '2027-01' },
+  big: [{ id: 'b1', name: 'Planned one-off', amount: 250, month: '2026-12' }],
+  months: { '2026-12': { items: [{ id: 't1', emoji: '🏷️', name: 'Sample item', amount: 50 }], received: true } },
+  moves: VAULT_MOVES.map(m => ({ ...m })), income: 600,
   ...over
 });
 // The app's own vault maths, copied here so a test can assert it never moves.
