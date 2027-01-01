@@ -6,7 +6,7 @@
 
    VERSION is the single place the app's version lives. Bump it on a release:
    index.html asks this worker for it, so nothing else needs editing. */
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const CACHE = 'stashday-' + VERSION;
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/privacy.html'];
 const HTML_TIMEOUT = 3000;   // how long a slow network gets before the saved page is shown
