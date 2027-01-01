@@ -1,6 +1,6 @@
 // Stashday service worker: keeps the app working offline.
 // Serves from cache right away, then refreshes the cache in the background.
-const CACHE = 'stashday-v6';
+const CACHE = 'stashday-v7';
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/privacy.html'];
 
 self.addEventListener('install', e => {
