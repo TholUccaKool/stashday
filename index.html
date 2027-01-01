@@ -750,14 +750,6 @@ const GENERIC_LIST = [
   { id: 't4', emoji: '📺', name: 'Subscriptions', amount: 0 },
   { id: 't5', emoji: '🎉', name: 'Fun', amount: 0 }
 ];
-// list kept for people who used the app before it had a setup screen
-const LEGACY_LIST = [
-  { id: 't1', emoji: '☕', name: 'Coffee', amount: 77.5 },
-  { id: 't2', emoji: '⛽', name: 'Gas', amount: 15 },
-  { id: 't3', emoji: '❤️', name: 'Date', amount: 60 },
-  { id: 't4', emoji: '📺', name: 'YouTube / Phone / Spotify', amount: 15 },
-  { id: 't5', emoji: '💈', name: 'Haircut / bike maintenance', amount: 7.5 }
-];
 const DEFAULT_BUDGET = 175;   // monthly spending budget for people who never set one
 const TEMPLATE = () => (S.template || GENERIC_LIST).map(i => ({ ...i }));
 const DEFAULT = () => ({
@@ -1268,7 +1260,8 @@ function boot() {
   if (raw) {
     try {
       S = hydrate(JSON.parse(raw));
-      if (!S.template && S.started) { S.template = LEGACY_LIST.map(i => ({ ...i })); save(); }
+      // people who used the app before it had a setup screen get the starter list
+      if (!S.template && S.started) { S.template = GENERIC_LIST.map(i => ({ ...i })); save(); }
     } catch (e) {
       console.warn('[Stashday] corrupt local state', e);
       boot.corrupt = true;
@@ -1283,7 +1276,7 @@ function boot() {
           started: !!old.started, startBalance: old.startBalance || 0, startDate: old.startDate || null,
           goal: old.goal || {},
           big: Array.isArray(old.planned) ? old.planned.map(p => ({ id: p.id, name: p.name, amount: p.amount, month: p.month })) : [],
-          template: LEGACY_LIST.map(i => ({ ...i }))
+          template: GENERIC_LIST.map(i => ({ ...i }))
         });
         save();
       }
