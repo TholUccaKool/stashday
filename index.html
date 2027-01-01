@@ -6,12 +6,19 @@
 <title>Stashday</title>
 <meta name="application-name" content="Stashday">
 <meta name="apple-mobile-web-app-title" content="Stashday">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<!-- black-translucent + viewport-fit=cover: the page paints under the notch and home bar,
+     and every edge already pads with env(safe-area-inset-*). -->
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#090608">
 <meta name="description" content="Stashday: plan your month, send the rest to savings, and see which payday gets you to your goal. Works offline, optional sync with Google.">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -522,6 +529,32 @@ input.in:disabled,select.in:disabled{opacity:.45;cursor:not-allowed}
 .sw-lbl{font-size:11.5px;font-weight:650;color:var(--muted);line-height:1}
 .sw.on .sw-lbl{color:var(--ink)}
 
+/* ---------- 7b. Update bar & install row ---------- */
+.updbar{
+  position:fixed;left:50%;bottom:calc(82px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);width:max-content;max-width:calc(100vw - 28px);
+  display:flex;align-items:center;gap:10px;z-index:45;
+  background:rgba(28,20,24,.97);color:var(--ink);
+  border:1px solid rgba(232,197,132,.4);box-shadow:0 14px 34px rgba(0,0,0,.8);
+  padding:8px 10px 8px 16px;border-radius:999px;font-size:13.5px;font-weight:650;
+}
+.updbar[hidden]{display:none}
+.upd-txt{white-space:nowrap}
+.upd-btn{
+  appearance:none;border:1px solid rgba(255,235,238,.24);border-radius:999px;
+  background:linear-gradient(135deg,var(--accent) 0%,var(--accent-2) 100%);color:var(--accent-ink);
+  font:inherit;font-weight:700;cursor:pointer;min-height:34px;padding:0 15px;
+}
+.upd-x{
+  appearance:none;border:0;background:transparent;color:var(--muted);
+  font-size:17px;line-height:1;cursor:pointer;min-width:30px;min-height:34px;border-radius:999px;
+}
+.upd-x:hover{color:var(--ink)}
+.ios-steps{margin:10px 0 0;padding-left:20px;font-size:13px;color:var(--muted)}
+.ios-steps li{padding:2px 0}
+.ver-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ver-num{font-family:var(--mono);font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+
 /* ---------- 5b. Monthly Spending (separate from the vault) ---------- */
 .sp-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .sp-left{font-family:var(--mono);font-size:clamp(22px,6.4vw,27px);font-weight:700;letter-spacing:-.02em;color:var(--gold-bright);font-variant-numeric:tabular-nums}
@@ -659,6 +692,11 @@ nav.tabs button.on{color:#ffffff}
 
 <div class="overlay" id="overlay"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sh-title" tabindex="-1"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="updbar" id="updbar" role="status" aria-live="polite" hidden>
+  <span class="upd-txt">Update ready</span>
+  <button type="button" class="upd-btn" data-act="applyUpdate">Update</button>
+  <button type="button" class="upd-x" data-act="laterUpdate" aria-label="Not now">×</button>
+</div>
 
 <script>
 // Always use the main address: preview links from Vercel have their own empty storage.
@@ -1137,7 +1175,210 @@ function boot() {
     }
   } catch (_) {}
   loaded = true; showSyncStatus(); render();
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  initServiceWorker();
+  initInstallPrompt();
+}
+
+/* ---------- staying up to date (installed app included) ---------- */
+/* [pwa-core:start] — update rules, also read by tests/pwa.test.js.
+   The page, not the service worker, decides when an update lands, so it can
+   never interrupt typing or reload in a loop. */
+
+const UPDATE_GAP = 5 * 60 * 1000;   // don't ask the server more often than this
+const RELOAD_GUARD = 30 * 1000;     // a second update reload this soon means something is wrong
+
+/* Is the person in the middle of something? Then never reload underneath them. */
+function updateBlocked(doc) {
+  const d = doc || document;
+  const ov = d.getElementById('overlay');
+  if (ov && ov.classList.contains('open')) return true;            // a sheet is open
+  const a = d.activeElement;
+  if (a && a.matches && a.matches('input, select, textarea')) return true;   // typing
+  for (const id of ['sp-amt', 'sp-note']) {                        // half-filled spend form
+    const el = d.getElementById(id);
+    if (el && String(el.value || '').trim() !== '') return true;
+  }
+  return false;
+}
+
+/* Guard against a reload loop: only ever reload because we asked, and never
+   twice in quick succession. `store` is a sessionStorage-like object. */
+function mayReload(store, now) {
+  try {
+    const last = Number(store.getItem('stashday.updatedAt') || 0);
+    if (last && now - last < RELOAD_GUARD) return false;
+    store.setItem('stashday.updatedAt', String(now));
+    return true;
+  } catch (_) {
+    return true;   // private mode with no sessionStorage: the "we asked" flag still guards us
+  }
+}
+
+/* Throttle: checks happen on open, on coming back, and on going online. */
+function mayCheck(last, now) { return !last || now - last >= UPDATE_GAP; }
+/* [pwa-core:end] */
+
+const SW = { reg: null, waiting: null, version: null, asked: false, lastCheck: 0, barShown: false };
+
+function swSupported() {
+  return 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+}
+
+function showUpdateBar(on) {
+  const bar = $('#updbar');
+  if (!bar) return;
+  SW.barShown = !!on;
+  bar.hidden = !on;
+}
+
+/* Take the update: tell the waiting worker to start, then reload once it has.
+   `manual` means the person pressed Update, so it always goes through — the
+   loop guard is only there to stop automatic reloads running away. */
+function applyUpdate(manual) {
+  if (!SW.waiting) { if (manual) toast('You’re on the latest version'); return; }
+  const now = Date.now();
+  if (!manual && !mayReload(sessionStorage, now)) { showUpdateBar(true); return; }
+  if (manual) { try { sessionStorage.setItem('stashday.updatedAt', String(now)); } catch (_) {} }
+  SW.asked = true;
+  showUpdateBar(false);
+  try { SW.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) { SW.asked = false; }
+}
+
+/* A new version is sitting ready. Quietly if we can, politely if we can't. */
+function updateReady(worker) {
+  SW.waiting = worker;
+  if (updateBlocked()) { showUpdateBar(true); return; }
+  if (document.visibilityState === 'hidden') return applyUpdate();   // already in the background
+  if (SW.justOpened) return applyUpdate();                           // the page only just loaded
+  showUpdateBar(true);                                               // mid-session: let them choose
+}
+
+function checkForUpdate(force) {
+  if (!SW.reg) return Promise.resolve(false);
+  const now = Date.now();
+  if (!force && !mayCheck(SW.lastCheck, now)) return Promise.resolve(false);
+  SW.lastCheck = now;
+  return SW.reg.update().then(() => true).catch(() => false);
+}
+
+/* The version lives only in sw.js, so ask whichever worker is running. */
+function readVersion() {
+  const w = (navigator.serviceWorker && navigator.serviceWorker.controller) || (SW.reg && SW.reg.active);
+  if (!w) return;
+  try {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = ev => {
+      SW.version = (ev.data && ev.data.version) || null;
+      const el = $('#ver-num');
+      if (el && SW.version) el.textContent = 'Version ' + SW.version;
+    };
+    w.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+  } catch (_) {}
+}
+
+function watchRegistration(reg) {
+  SW.reg = reg;
+  readVersion();
+  if (reg.waiting && navigator.serviceWorker.controller) updateReady(reg.waiting);
+  reg.addEventListener('updatefound', () => {
+    const fresh = reg.installing;
+    if (!fresh) return;
+    fresh.addEventListener('statechange', () => {
+      // "installed" with a controller already there means this is an update, not a first install.
+      if (fresh.state === 'installed' && navigator.serviceWorker.controller) updateReady(fresh);
+    });
+  });
+}
+
+function initServiceWorker() {
+  if (!swSupported()) return;
+  SW.justOpened = true;
+  setTimeout(() => { SW.justOpened = false; }, 4000);
+
+  // updateViaCache:'none' keeps sw.js itself out of the browser's HTTP cache.
+  navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    .then(watchRegistration)
+    .catch(e => console.warn('[Stashday] service worker not registered', e));
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!SW.asked) { readVersion(); return; }   // first install, or someone else's doing: never reload
+    SW.asked = false;
+    location.reload();
+  });
+
+  // Ask again when the app opens, comes back to the front, or gets a connection.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') return checkForUpdate();
+    if (SW.waiting && !updateBlocked()) applyUpdate();   // going to the background: take it now
+  });
+  addEventListener('online', () => checkForUpdate());
+  addEventListener('focus', () => checkForUpdate());
+  checkForUpdate(true);
+}
+
+/* ---------- installing to the home screen ---------- */
+const Install = { prompt: null, done: false };
+
+/* [pwa-install:start] — also read by tests/pwa.test.js */
+const isStandalone = w => !!(
+  (w.matchMedia && w.matchMedia('(display-mode: standalone)').matches) ||
+  (w.matchMedia && w.matchMedia('(display-mode: fullscreen)').matches) ||
+  w.navigator.standalone ||
+  (w.document && w.document.referrer && w.document.referrer.startsWith('android-app://'))
+);
+// iPhone and iPad have no install prompt, so they get the Share -> Add to Home Screen steps.
+const isApple = ua => /iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && typeof document !== 'undefined' && 'ontouchend' in document);
+/* [pwa-install:end] */
+
+function initInstallPrompt() {
+  Install.done = isStandalone(window);
+  addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    Install.prompt = e;
+    if (tab === 'plan') render();
+  });
+  addEventListener('appinstalled', () => {
+    Install.prompt = null; Install.done = true;
+    if (tab === 'plan') render();
+    toast('Stashday is on your home screen');
+  });
+}
+
+async function runInstall() {
+  if (!Install.prompt) return;
+  const e = Install.prompt; Install.prompt = null;
+  try {
+    e.prompt();
+    const res = await e.userChoice;
+    if (res && res.outcome === 'accepted') { Install.done = true; }
+    render();
+  } catch (_) { render(); }
+}
+
+/* The Settings card. Nothing is shown once the app is already installed. */
+function installCardHTML() {
+  if (Install.done) return '';
+  if (Install.prompt) {
+    return `<section class="card"><h2><span>Install App</span></h2>
+      <div class="small muted">Add Stashday to your home screen so it opens full screen and keeps working offline.</div>
+      <div class="btns"><button class="btn primary" data-act="install">Install app</button></div></section>`;
+  }
+  if (isApple(navigator.userAgent)) {
+    return `<section class="card"><h2><span>Install App</span></h2>
+      <div class="small muted">Add Stashday to your home screen so it opens full screen and keeps working offline.</div>
+      <ol class="ios-steps"><li>Tap <b>Share</b> at the bottom of Safari.</li><li>Choose <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>.</li></ol></section>`;
+  }
+  return '';
+}
+
+/* Version and a manual check, at the very bottom of Settings. */
+function versionCardHTML() {
+  return `<section class="card"><h2><span>App Version</span></h2>
+    <div class="ver-row">
+      <span class="ver-num" id="ver-num">${SW.version ? 'Version ' + esc(SW.version) : 'Version …'}</span>
+      <button class="btn sm" data-act="checkUpdate">Check for updates</button>
+    </div>
+    <div class="small muted" style="margin-top:10px">Stashday updates itself when you open it. You never need to remove and re-add the app.</div></section>`;
 }
 
 /* ---------- payday reminder (calendar event, repeats monthly) ---------- */
@@ -1649,7 +1890,7 @@ function vPlan() {
   col1 += `<div class="btns"><button class="btn" data-act="addBig">+ Add one-off</button></div>
     <div class="small muted" style="margin-top:8px">When you pay for part of it, use Home → Take out and pick it under “Part of”.</div></section>`;
 
-  let col2 = '';
+  let col2 = installCardHTML();
   const y = window.Sync;
   if (y && y.available) {
     col2 += `<section class="card"><h2><span>Cloud Sync</span><span class="sub-pill" style="color:var(--gold-bright)">${y.user ? 'Active' : 'Off'}</span></h2>`;
@@ -1673,8 +1914,10 @@ function vPlan() {
     <label class="f" for="pl-cur">Currency</label><select class="in" id="pl-cur" data-f="currency">${currencyOptions(S.currency)}</select>
     <div class="small muted" style="margin-top:12px">${window.Sync && Sync.user ? 'Saved on this device and synced to your Google account.' : 'Saved in this browser on this device. Sign in above to sync, or export a backup.'}</div>
     <div class="btns"><button class="btn" data-act="backup">Back up</button><label class="btn" style="cursor:pointer">Restore<input type="file" accept="application/json,.json" id="restore" hidden></label></div>
-    <div class="btns"><button class="btn danger" data-act="reset">Erase everything</button></div></section>
-    <div class="small muted" style="text-align:center;padding:0 0 8px"><a class="tlink muted-link" href="/privacy.html">Privacy policy</a> · Stashday</div>`;
+    <div class="btns"><button class="btn danger" data-act="reset">Erase everything</button></div></section>`;
+
+  col2 += versionCardHTML();
+  col2 += `<div class="small muted" style="text-align:center;padding:0 0 8px"><a class="tlink muted-link" href="/privacy.html">Privacy policy</a> · Stashday</div>`;
 
   return `<div class="plan-grid"><div class="plan-col">${col1}</div><div class="plan-col">${col2}</div></div>`;
 }
@@ -2125,6 +2368,18 @@ document.addEventListener('click', e => {
       const ins = document.querySelectorAll('.itemrow input[data-k="name"]'); const l = ins[ins.length - 1]; if (l) l.focus(); return;
     }
     case 'addBig': { S.big.push({ id: uid(), name: '', amount: 0, month: addMonths(cur, 1) }); save(); render(); const ins = document.querySelectorAll('.planrow input[data-k="name"]'); const l = ins[ins.length - 1]; if (l) l.focus(); return; }
+    case 'install': return runInstall();
+    case 'applyUpdate': return applyUpdate(true);
+    case 'laterUpdate': return showUpdateBar(false);
+    case 'checkUpdate': {
+      if (!swSupported()) return toast('Updates need the installed app or https');
+      toast('Checking…');
+      return checkForUpdate(true).then(() => setTimeout(() => {
+        readVersion();
+        if (SW.waiting) { toast('Update ready'); showUpdateBar(true); }
+        else toast('You’re on the latest version');
+      }, 1200));
+    }
     case 'backup': return backup();
     case 'ics': return downloadIcs();
     case 'signIn': return window.Sync && Sync.signIn();
