@@ -18,6 +18,8 @@ const region = tag => {
 const EXPORTS = ['cents', 'fromCents', 'daysInMonth', 'payDayIn', 'mkISO', 'dateOf', 'shiftISO',
   'daysApart', 'cycleStart', 'cycleNextPay', 'cycleEnd', 'spendsInCycle', 'runway', 'paceNote',
   'logSpend', 'removeSpend', 'restoreSpend', 'mergeSpends', 'hydrateSpending',
+  'cycleOfSpend', 'cycleStartFor', 'loadsInCycle', 'budgetCentsFor', 'addLoad', 'setLoad',
+  'removeLoad', 'restoreLoad',
   'uid', 'isoOf', 'r2', 'clamp0', 'num'];
 
 // These two live above the core in index.html (DEFAULT() needs the budget before the core runs),
@@ -43,21 +45,23 @@ const spend = new Function(
 
 const {
   cents, fromCents, daysInMonth, payDayIn, shiftISO, daysApart, cycleStart, cycleNextPay, cycleEnd,
-  spendsInCycle, runway, paceNote, logSpend, removeSpend, restoreSpend, mergeSpends, hydrateSpending
+  spendsInCycle, runway, paceNote, logSpend, removeSpend, restoreSpend, mergeSpends, hydrateSpending,
+  cycleStartFor, loadsInCycle, budgetCentsFor, addLoad, setLoad, removeLoad, restoreLoad
 } = spend;
 
-/* A state with a vault in it, so every test can prove the vault is left alone. */
+/* A made-up state with a vault in it, so every test can prove the vault is left
+   alone. The figures are invented for the tests — this file is public. */
 const VAULT_MOVES = [
-  { id: 'v1', date: '2026-11-01', t: 1, type: 'transfer', amount: 525, month: '2026-11', note: '' },
-  { id: 'v2', date: '2026-11-27', t: 2, type: 'out', amount: 20.5, note: 'in-game' },
-  { id: 'v3', date: '2026-12-05', t: 3, type: 'add', amount: 295.5, note: 'bonus' }
+  { id: 'v1', date: '2026-11-01', t: 1, type: 'transfer', amount: 400, month: '2026-11', note: '' },
+  { id: 'v2', date: '2026-11-27', t: 2, type: 'out', amount: 25, note: 'sample take-out' },
+  { id: 'v3', date: '2026-12-05', t: 3, type: 'add', amount: 200, note: 'sample add' }
 ];
 const st = (over = {}) => ({
-  payDay: 5, spendBudget: 175, spends: [], spendDeleted: [],
-  startBalance: 500, goal: { name: 'Fold 8', price: 1600, targetMonth: '2027-01' },
-  big: [{ id: 'b1', name: 'Marathon trip', amount: 300, month: '2026-12' }],
-  months: { '2026-12': { items: [{ id: 't1', emoji: '☕', name: 'Coffee', amount: 77.5 }], received: true } },
-  moves: VAULT_MOVES.map(m => ({ ...m })), income: 700,
+  payDay: 5, spendBudget: 175, spends: [], spendLoads: [], spendDeleted: [],
+  startBalance: 500, goal: { name: 'Sample goal', price: 1200, targetMonth: '2027-01' },
+  big: [{ id: 'b1', name: 'Planned one-off', amount: 250, month: '2026-12' }],
+  months: { '2026-12': { items: [{ id: 't1', emoji: '🏷️', name: 'Sample item', amount: 50 }], received: true } },
+  moves: VAULT_MOVES.map(m => ({ ...m })), income: 600,
   ...over
 });
 // The app's own vault maths, copied here so a test can assert it never moves.
@@ -498,4 +502,295 @@ test('notes are escaped wherever the card prints them', () => {
   assert.equal(sp.note, '<b>hi</b>');
   assert.equal(spend.num('4.50'), 4.5);
   assert.equal(spend.clamp0('-3'), 0);
+});
+
+/* ------------------------------------------------------- planning the next cycle */
+test('the card can point at this cycle or the one starting next payday', () => {
+  const s = st();
+  assert.equal(cycleStartFor(s, '2027-01-01', false), '2026-12-05');
+  assert.equal(cycleStartFor(s, '2027-01-01', true), '2027-01-05');
+  // on payday itself, "next" is the one after
+  assert.equal(cycleStartFor(s, '2027-01-05', false), '2027-01-05');
+  assert.equal(cycleStartFor(s, '2027-01-05', true), '2027-02-05');
+});
+
+test('the upcoming cycle counts days to the end of that cycle, not to the next payday', () => {
+  const s = st();
+  const now = runway(s, '2027-01-01');                               // Dec 5 – Jan 4
+  assert.equal(now.ahead, false);
+  assert.equal(now.daysLeft, 4);                                     // 1,2,3,4 Jan
+  const next = runway(s, '2027-01-01', cycleStartFor(s, '2027-01-01', true));
+  assert.equal(next.ahead, true);
+  assert.equal(next.start, '2027-01-05');
+  assert.equal(next.end, '2027-02-04');
+  assert.equal(next.payday, '2027-02-05');
+  // 1 Jan -> 5 Feb, counting today but not the payday
+  assert.equal(next.daysLeft, 35);
+  assert.equal(daysApart('2027-01-01', '2027-02-05'), 35);
+});
+
+test('safe per day spreads the allowance over the real runway', () => {
+  const s = st();
+  const next = runway(s, '2027-01-01', '2027-01-05');
+  assert.equal(next.budgetC, 17500);
+  assert.equal(next.safeC, 500);                 // $175 over 35 days = $5.00/day exactly
+  assert.equal(fromCents(next.safeC), 5);
+  // and it is never the old 4-day figure
+  assert.notEqual(next.safeC, Math.floor(17500 / 4));
+  // still rounds down to the cent
+  const s2 = st({ spendBudget: 100 });
+  assert.equal(runway(s2, '2027-01-01', '2027-01-05').safeC, Math.floor(10000 / 35));
+  assert.equal(runway(s2, '2027-01-01', '2027-01-05').safeC, 285);
+});
+
+test('the runway shortens day by day as the upcoming cycle approaches', () => {
+  const s = st();
+  assert.equal(runway(s, '2027-01-01', '2027-01-05').daysLeft, 35);
+  assert.equal(runway(s, '2027-01-04', '2027-01-05').daysLeft, 32);
+  // once it starts it is simply the current cycle again
+  const onDay = runway(s, '2027-01-05', '2027-01-05');
+  assert.equal(onDay.ahead, false);
+  assert.equal(onDay.daysLeft, 31);
+  assert.equal(onDay.daysLeft, daysApart('2027-01-05', '2027-02-05'));
+});
+
+test('a spend logged while planning ahead counts against that cycle, not today\'s', () => {
+  const s = st();
+  const when = new Date(2027, 0, 1, 12).getTime();
+  const early = logSpend(s, 20, 'January food', when, '2027-01-05');
+  assert.equal(early.date, '2027-01-01');       // it really happened on 1 Jan
+  assert.equal(early.cycle, '2027-01-05');      // but it is planned against January
+
+  const next = runway(s, '2027-01-01', '2027-01-05');
+  assert.equal(next.count, 1);
+  assert.equal(next.spentC, 2000);
+  assert.equal(next.remainC, 15500);
+
+  const now = runway(s, '2027-01-01');          // this cycle is untouched
+  assert.equal(now.count, 0);
+  assert.equal(now.spentC, 0);
+  assert.equal(now.remainC, 17500);
+});
+
+test('an ordinary spend carries no cycle stamp, exactly as before', () => {
+  const s = st();
+  const when = new Date(2027, 0, 1, 12).getTime();
+  const sp = logSpend(s, 5, 'coffee', when, '2026-12-05');   // the cycle it already falls in
+  assert.equal(sp.cycle, undefined, 'no redundant stamp');
+  assert.equal(runway(s, '2027-01-01').spentC, 500);
+  assert.equal(runway(s, '2027-01-01', '2027-01-05').spentC, 0);
+});
+
+test('a stamped spend is counted once, never in both cycles', () => {
+  const s = st({ spends: [
+    { id: 'a', date: '2027-01-01', t: 1, amount: 10, note: '', cycle: '2027-01-05' },
+    { id: 'b', date: '2027-01-02', t: 2, amount: 4, note: '' }
+  ] });
+  assert.deepEqual(spendsInCycle(s, '2027-01-01', '2026-12-05').map(x => x.id), ['b']);
+  assert.deepEqual(spendsInCycle(s, '2027-01-01', '2027-01-05').map(x => x.id), ['a']);
+  assert.equal(runway(s, '2027-01-02').spentC + runway(s, '2027-01-02', '2027-01-05').spentC, 1400);
+});
+
+test('pace on an upcoming cycle is measured from its first spend', () => {
+  const s = st({ spends: [{ id: 'a', date: '2027-01-01', t: 1, amount: 10, note: '', cycle: '2027-01-05' }] });
+  const rw = runway(s, '2027-01-01', '2027-01-05');
+  assert.equal(rw.daysTracked, 1);
+  assert.equal(paceNote(rw, '2027-01-01', d => d).text, 'Too early to tell your pace');
+  const s2 = st({ spends: [
+    { id: 'a', date: '2027-01-01', t: 1, amount: 60, note: '', cycle: '2027-01-05' },
+    { id: 'b', date: '2027-01-02', t: 2, amount: 60, note: '', cycle: '2027-01-05' },
+    { id: 'c', date: '2027-01-03', t: 3, amount: 60, note: '', cycle: '2027-01-05' }
+  ] });
+  const rw2 = runway(s2, '2027-01-03', '2027-01-05');
+  assert.equal(rw2.daysTracked, 3);
+  assert.equal(rw2.over, true);
+  assert.equal(paceNote(rw2, '2027-01-03', d => d).kind, 'bad');
+});
+
+/* ------------------------------------------------------- phased allowance */
+test('an allowance can be loaded in parts that add up', () => {
+  const s = st();
+  const cyc = '2027-01-05';
+  assert.equal(budgetCentsFor(s, cyc), 17500);        // the standing budget, to begin with
+  assert.equal(loadsInCycle(s, cyc).length, 0);
+
+  setLoad(s, 100, '', 1000, cyc);                      // start with $100 loaded now
+  assert.equal(budgetCentsFor(s, cyc), 10000);
+  assert.equal(runway(s, '2027-01-01', cyc).budgetC, 10000);
+  assert.equal(runway(s, '2027-01-01', cyc).safeC, Math.floor(10000 / 35));
+
+  addLoad(s, 75, 'second half', 2000, cyc);            // $75 added later
+  assert.equal(budgetCentsFor(s, cyc), 17500);
+  const rw = runway(s, '2027-01-01', cyc);
+  assert.equal(rw.phased, true);
+  assert.equal(rw.loads.length, 2);
+  assert.equal(rw.budgetC, 17500);
+  assert.equal(rw.safeC, 500);                         // back to $5.00/day
+});
+
+test('adding to a whole allowance records what it started at', () => {
+  const s = st();
+  const cyc = '2026-12-05';
+  addLoad(s, 50, 'bonus', 1000, cyc);
+  const loads = loadsInCycle(s, cyc);
+  assert.equal(loads.length, 2, 'the standing budget plus the new part');
+  assert.equal(loads[0].amount, 175);
+  assert.equal(loads[0].note, 'Starting allowance');
+  assert.equal(loads[1].amount, 50);
+  assert.equal(budgetCentsFor(s, cyc), 22500);
+});
+
+test('parts belong to one cycle only and never leak into another', () => {
+  const s = st();
+  setLoad(s, 100, '', 1000, '2027-01-05');
+  assert.equal(budgetCentsFor(s, '2027-01-05'), 10000);
+  assert.equal(budgetCentsFor(s, '2026-12-05'), 17500);   // still the standing budget
+  assert.equal(budgetCentsFor(s, '2027-02-05'), 17500);
+  assert.equal(runway(s, '2027-01-01').budgetC, 17500);
+});
+
+test('a part can be removed and put back', () => {
+  const s = st();
+  const cyc = '2027-01-05';
+  setLoad(s, 100, '', 1000, cyc);
+  const extra = addLoad(s, 75, 'rest', 2000, cyc);
+  assert.equal(budgetCentsFor(s, cyc), 17500);
+
+  const gone = removeLoad(s, extra.id, 3000);
+  assert.equal(gone.amount, 75);
+  assert.equal(budgetCentsFor(s, cyc), 10000);
+  assert.ok(s.spendDeleted.some(t => t.id === extra.id), 'a tombstone is left');
+
+  restoreLoad(s, gone);
+  assert.equal(budgetCentsFor(s, cyc), 17500);
+  assert.ok(!s.spendDeleted.some(t => t.id === extra.id));
+  assert.equal(removeLoad(s, 'nope', 1), null);
+});
+
+test('removing every part falls back to the standing budget', () => {
+  const s = st();
+  const cyc = '2027-01-05';
+  setLoad(s, 100, '', 1000, cyc);
+  loadsInCycle(s, cyc).forEach(l => removeLoad(s, l.id, 2000));
+  assert.equal(loadsInCycle(s, cyc).length, 0);
+  assert.equal(budgetCentsFor(s, cyc), 17500);
+});
+
+test('a zero or negative part is refused', () => {
+  const s = st();
+  assert.equal(addLoad(s, 0, '', 1, '2027-01-05'), null);
+  assert.equal(addLoad(s, -5, '', 1, '2027-01-05'), null);
+  assert.equal(addLoad(s, 10, '', 1, ''), null, 'a part needs a cycle');
+  assert.equal(s.spendLoads.length, 0);
+});
+
+/* ------------------------------------------------------- the vault stays out of it */
+test('planning ahead and phasing the allowance never touch the vault', () => {
+  const s = st({ startBalance: 0, moves: [{ id: 'v1', date: '2026-12-05', t: 1, type: 'add', amount: 800, note: '' }] });
+  const beforeVault = vaultSnapshot(s);
+  const beforeBal = vaultBalance(s);
+  assert.equal(beforeBal, 800);
+
+  const cyc = cycleStartFor(s, '2027-01-01', true);
+  setLoad(s, 100, '', 1000, cyc);
+  addLoad(s, 75, 'rest', 2000, cyc);
+  const sp = logSpend(s, 20, 'January food', new Date(2027, 0, 1, 9).getTime(), cyc);
+  removeLoad(s, loadsInCycle(s, cyc)[1].id, 3000);
+  removeSpend(s, sp.id, 4000);
+
+  assert.equal(vaultBalance(s), 800, 'the $800 vault is exactly $800');
+  assert.equal(vaultSnapshot(s), beforeVault);
+  assert.equal(s.moves.length, 1);
+  assert.ok(!s.moves.some(m => /January food|rest/.test(m.note || '')));
+});
+
+test('the Feb 5 milestone inputs are identical before and after planning', () => {
+  const s = st();
+  // everything projection() reads to work out payday balances
+  const milestoneInputs = x => JSON.stringify({
+    startBalance: x.startBalance, moves: x.moves, months: x.months,
+    big: x.big, income: x.income, payDay: x.payDay, goal: x.goal
+  });
+  const before = milestoneInputs(s);
+  const cyc = '2027-01-05';
+  setLoad(s, 100, '', 1000, cyc);
+  addLoad(s, 75, '', 2000, cyc);
+  logSpend(s, 40, 'planned', new Date(2027, 0, 2).getTime(), cyc);
+  s.spendBudget = 250;
+  assert.equal(milestoneInputs(s), before, 'nothing the forecast reads has moved');
+});
+
+/* ------------------------------------------------------- sync + saved data */
+test('allowance parts sync across devices like spends do', () => {
+  const shared = [{ id: 'l0', cycle: '2027-01-05', date: '2027-01-01', t: 1, amount: 100, note: '' }];
+  const phone = { spends: [], spendLoads: shared.concat([{ id: 'p1', cycle: '2027-01-05', date: '2027-01-01', t: 2, amount: 40, note: 'phone' }]), spendDeleted: [] };
+  const laptop = { spends: [], spendLoads: shared.concat([{ id: 'l1', cycle: '2027-01-05', date: '2027-01-01', t: 3, amount: 35, note: 'laptop' }]), spendDeleted: [] };
+
+  const merged = mergeSpends(phone, laptop);
+  assert.deepEqual(merged.spendLoads.map(l => l.id).sort(), ['l0', 'l1', 'p1']);
+  assert.equal(merged.changed, true);
+  const s = st({ spendLoads: merged.spendLoads });
+  assert.equal(budgetCentsFor(s, '2027-01-05'), 17500);     // 100 + 40 + 35
+  assert.equal(mergeSpends(laptop, merged).changed, false); // converged
+});
+
+test('a removed allowance part does not come back after a sync', () => {
+  const s = st({ spendLoads: [{ id: 'x', cycle: '2027-01-05', date: '2027-01-01', t: 1, amount: 75, note: '' }] });
+  const cloud = { spends: [], spendLoads: s.spendLoads.map(l => ({ ...l })), spendDeleted: [] };
+  removeLoad(s, 'x', 5000);
+  const after = mergeSpends({ spends: s.spends, spendLoads: s.spendLoads, spendDeleted: s.spendDeleted }, cloud);
+  assert.deepEqual(after.spendLoads, []);
+  assert.deepEqual(after.spendDeleted.map(t => t.id), ['x']);
+  assert.deepEqual(mergeSpends(cloud, after).spendLoads, [], 'and stays gone on the next round trip');
+});
+
+test('saved data from before this feature still loads', () => {
+  const old = { v: 3, spendBudget: 175, spends: [{ id: 'a', date: '2026-12-28', t: 1, amount: 4.5, note: 'food' }] };
+  const got = hydrateSpending(old);
+  assert.equal(got.spendBudget, 175);
+  assert.deepEqual(got.spendLoads, [], 'the new list appears, empty');
+  assert.equal(got.spends[0].cycle, undefined, 'old spends gain no stamp');
+  const s = st({ spends: got.spends, spendLoads: got.spendLoads });
+  assert.equal(runway(s, '2027-01-01').spentC, 450, 'and still counts where it always did');
+});
+
+test('junk in the new fields is cleaned up instead of crashing', () => {
+  const got = hydrateSpending({
+    spends: [{ id: 'a', date: '2027-01-01', amount: 5, note: '', cycle: 'whenever' }],
+    spendLoads: [
+      null, 'nope', { id: 'no-cycle', amount: 10 },
+      { id: 'dup', cycle: '2027-01-05', date: '2027-01-01', t: 1, amount: 50, note: 'a' },
+      { id: 'dup', cycle: '2027-01-05', date: '2027-01-01', t: 2, amount: 99, note: 'b' },
+      { id: 'neg', cycle: '2027-01-05', date: 'bad', t: 3, amount: -7, note: '<b>x</b>' }
+    ]
+  });
+  assert.equal(got.spends[0].cycle, undefined, 'a nonsense cycle is dropped');
+  assert.deepEqual(got.spendLoads.map(l => l.id), ['dup', 'neg']);
+  assert.equal(got.spendLoads[0].amount, 50);
+  assert.equal(got.spendLoads[1].amount, 0, 'a negative part clamps to zero');
+  assert.match(got.spendLoads[1].date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(got.spendLoads[1].note, '<b>x</b>', 'stored raw, escaped at render');
+});
+
+test('the worked example end to end: $100 now, $75 later, $800 vault untouched', () => {
+  const s = st({ startBalance: 0, moves: [{ id: 'v1', date: '2026-12-05', t: 1, type: 'add', amount: 800, note: '' }] });
+  const before = vaultSnapshot(s);
+  const cyc = cycleStartFor(s, '2027-01-01', true);        // Jan 5 – Feb 4
+  setLoad(s, 100, '', 1000, cyc);
+  let rw = runway(s, '2027-01-01', cyc);
+  assert.equal(fromCents(rw.budgetC), 100);
+  assert.equal(rw.daysLeft, 35);
+  assert.equal(fromCents(rw.safeC), 2.85);                 // 100 / 35, rounded down
+
+  addLoad(s, 75, 'second half', 2000, cyc);
+  rw = runway(s, '2027-01-01', cyc);
+  assert.equal(fromCents(rw.budgetC), 175);
+  assert.equal(fromCents(rw.safeC), 5);                    // $5.00/day over 35 days
+
+  logSpend(s, 4.5, 'food', new Date(2027, 0, 2).getTime(), cyc);
+  logSpend(s, 12.25, 'coffee', new Date(2027, 0, 2).getTime(), cyc);
+  rw = runway(s, '2027-01-02', cyc);
+  assert.equal(fromCents(rw.remainC), 158.25);
+  assert.equal(vaultBalance(s), 800);
+  assert.equal(vaultSnapshot(s), before);
 });

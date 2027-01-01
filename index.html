@@ -529,6 +529,28 @@ input.in:disabled,select.in:disabled{opacity:.45;cursor:not-allowed}
 .sw-lbl{font-size:11.5px;font-weight:650;color:var(--muted);line-height:1}
 .sw.on .sw-lbl{color:var(--ink)}
 
+.cyc-seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 12px;border-radius:999px;background:rgba(0,0,0,.35);border:1px solid var(--border)}
+.cyc{
+  appearance:none;border:0;background:transparent;color:var(--muted);
+  font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;min-height:34px;border-radius:999px;
+  transition:background .18s ease,color .18s ease;
+}
+.cyc.on{background:var(--accent-soft);color:var(--accent-txt);box-shadow:inset 0 0 0 1px rgba(var(--ambient-rgb),.35)}
+.cyc-hint{
+  border-radius:13px;padding:9px 12px;margin:0 0 12px;font-size:12.5px;
+  background:var(--gold-soft);border:1px solid rgba(232,197,132,.3);color:var(--ink);
+}
+.alw{border-radius:14px;padding:11px 12px;margin-top:12px;background:rgba(255,255,255,.03);border:1px solid var(--border)}
+.alw-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.alw-lbl{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.alw-sum{font-family:var(--mono);font-size:13.5px;font-weight:700;color:var(--gold-bright);font-variant-numeric:tabular-nums}
+.alw-list{margin:8px 0 0;padding:0;list-style:none}
+.alw-list li{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--border)}
+.alw-list li:first-child{border-top:0}
+.alw-amt{font-family:var(--mono);font-weight:700;font-size:13px;color:var(--gold-bright);font-variant-numeric:tabular-nums;min-width:58px}
+.alw-note{flex:1;min-width:0;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alw .btns .btn{font-size:12.5px}
+
 /* ---------- 7b. Update bar & install row ---------- */
 .updbar{
   position:fixed;left:50%;bottom:calc(82px + env(safe-area-inset-bottom));
@@ -754,8 +776,9 @@ const DEFAULT = () => ({
   moves: [],    // { id, date, t, type: 'transfer'|'add'|'out', amount, note, month?, bigId?, loan?, repaidAmt?, repays? }
   // Day-to-day spending. Completely separate from the vault: never touches moves, goal or balance.
   spendBudget: DEFAULT_BUDGET,
-  spends: [],       // { id, date, t, amount, note }
-  spendDeleted: []  // tombstones { id, t } so a deleted spend can't come back from another device
+  spends: [],       // { id, date, t, amount, note, cycle? }  cycle = planned against another cycle
+  spendLoads: [],   // { id, cycle, date, t, amount, note }  allowance added in parts
+  spendDeleted: []  // tombstones { id, t } so a deleted entry can't come back from another device
 });
 
 let S = DEFAULT();
@@ -879,30 +902,58 @@ function cycleNextPay(iso, payDay) {
 const cycleEnd = (iso, payDay) => shiftISO(cycleNextPay(iso, payDay), -1);
 
 const newestFirst = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.t || 0) - (a.t || 0);
-// Spends that count right now. Older ones stay saved but sit outside the window.
-function spendsInCycle(st, iso) {
-  const from = cycleStart(iso, st.payDay), to = cycleNextPay(iso, st.payDay);
-  return (st.spends || []).filter(s => s.date >= from && s.date < to).sort(newestFirst);
+const oldestFirst = (a, b) => (a.date || '').localeCompare(b.date || '') || (a.t || 0) - (b.t || 0);
+
+/* Which cycle a spend belongs to. A spend logged while planning ahead carries the
+   cycle it was meant for; everything else falls back to the day it happened. */
+const cycleOfSpend = (st, s) => s.cycle || cycleStart(s.date, st.payDay);
+/* The cycle shown on the card: this one, or the one starting next payday. */
+const cycleStartFor = (st, iso, ahead) => ahead ? cycleNextPay(iso, st.payDay) : cycleStart(iso, st.payDay);
+
+// Spends counted against one cycle. Others stay saved but sit outside the window.
+function spendsInCycle(st, iso, startISO) {
+  const start = startISO || cycleStart(iso, st.payDay);
+  return (st.spends || []).filter(s => cycleOfSpend(st, s) === start).sort(newestFirst);
 }
 
-/* Everything the card needs, in cents. Each cycle starts fresh: nothing carries over. */
-function runway(st, iso) {
-  const budgetC = cents(st.spendBudget);
-  const inCycle = spendsInCycle(st, iso);
+/* Allowance can arrive in parts — say $100 now and $75 later. Parts replace the
+   standing budget for that cycle; with no parts, the standing budget applies. */
+function loadsInCycle(st, startISO) {
+  return (st.spendLoads || []).filter(l => l.cycle === startISO).sort(oldestFirst);
+}
+function budgetCentsFor(st, startISO) {
+  const loads = loadsInCycle(st, startISO);
+  return loads.length ? loads.reduce((t, l) => t + cents(l.amount), 0) : cents(st.spendBudget);
+}
+
+/* Everything the card needs, in cents. Each cycle starts fresh: nothing carries over.
+   `startISO` picks the cycle; leave it out for the one running today. */
+function runway(st, iso, startISO) {
+  const start = startISO || cycleStart(iso, st.payDay);
+  const payday = cycleNextPay(start, st.payDay);       // the day this cycle hands over
+  const ahead = start > iso;                           // planning a cycle that hasn't begun
+  const budgetC = budgetCentsFor(st, start);
+  const inCycle = spendsInCycle(st, iso, start);
   const spentC = inCycle.reduce((t, s) => t + cents(s.amount), 0);
   const remainC = budgetC - spentC;
-  const start = cycleStart(iso, st.payDay), payday = cycleNextPay(iso, st.payDay);
-  // Today counts, payday doesn't.
+  // Days this money has to cover: from today to the day the cycle ends. For a cycle
+  // already running that is today -> next payday; for one still ahead it stretches
+  // across the rest of this cycle too, which is the real runway being planned.
   const daysLeft = Math.max(1, daysApart(iso, payday));
   const safeC = remainC <= 0 ? 0 : Math.floor(remainC / daysLeft);
-  // First cycle: measure the pace from the first spend, not from a payday the app wasn't installed for.
-  const usedBefore = (st.spends || []).some(s => s.date < start);
+  // Pace is measured over days actually tracked. A cycle that hasn't started yet, or
+  // a first cycle joined late, counts from its first spend rather than from a payday.
+  const usedBefore = (st.spends || []).some(s => cycleOfSpend(st, s) < start);
   const first = inCycle.length ? inCycle[inCycle.length - 1].date : null;
-  const from = (usedBefore || !first || first < start) ? start : first;
+  let from = start;
+  if (ahead) from = first && first < iso ? first : iso;
+  else if (!usedBefore && first && first > start) from = first;
   const daysTracked = Math.max(1, daysApart(from, iso) + 1);
+  const loads = loadsInCycle(st, start);
   return {
     budgetC, spentC, remainC, over: remainC < 0, overC: Math.max(0, -remainC),
-    start, payday, daysLeft, safeC, daysTracked, count: inCycle.length, inCycle,
+    start, payday, end: shiftISO(payday, -1), ahead, daysLeft, safeC, daysTracked,
+    count: inCycle.length, inCycle, loads, phased: loads.length > 0,
     paceC: inCycle.length ? spentC / daysTracked : 0,
     pctUsed: budgetC > 0 ? Math.min(100, (spentC / budgetC) * 100) : (spentC > 0 ? 100 : 0)
   };
@@ -921,14 +972,57 @@ function paceNote(rw, iso, dateLabel) {
   return { kind: 'warn', text: `At this pace, it runs out around ${label(shiftISO(iso, lasts))}, ${days(early)} before payday` };
 }
 
-/* Writes. These only ever touch spends, tombstones and the budget. */
-function logSpend(st, amount, note, now) {
+/* Writes. These only ever touch spends, allowance parts, tombstones and the budget.
+   Nothing here can reach the vault balance, history, goal or payday maths. */
+function logSpend(st, amount, note, now, cycleISO) {
   const amt = Math.round((Number(amount) || 0) * 100) / 100;
   if (!(amt > 0)) return null;
   const at = Number.isFinite(now) ? now : Date.now();
   const sp = { id: uid(), date: isoOf(new Date(at)), t: at, amount: amt, note: String(note == null ? '' : note).trim().slice(0, 60) };
+  // Stamp the cycle only when it isn't the one the date already falls in, so
+  // ordinary spends stay exactly as they were before planning ahead existed.
+  if (cycleISO && cycleISO !== cycleStart(sp.date, st.payDay)) sp.cycle = cycleISO;
   st.spends = (st.spends || []).concat([sp]);
   return sp;
+}
+
+/* Add a part of a cycle's allowance — "$100 now, $75 later". */
+function addLoad(st, amount, note, now, cycleISO) {
+  const amt = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!(amt > 0) || !cycleISO) return null;
+  const at = Number.isFinite(now) ? now : Date.now();
+  const existing = loadsInCycle(st, cycleISO);
+  const out = [];
+  // The first part replaces the standing budget, so record what it was standing at.
+  if (!existing.length) out.push({ id: uid(), cycle: cycleISO, date: isoOf(new Date(at)), t: at - 1, amount: clamp0(num(st.spendBudget)), note: 'Starting allowance' });
+  out.push({ id: uid(), cycle: cycleISO, date: isoOf(new Date(at)), t: at, amount: amt, note: String(note == null ? '' : note).trim().slice(0, 60) });
+  st.spendLoads = (st.spendLoads || []).concat(out);
+  return out[out.length - 1];
+}
+/* Start a cycle's allowance at a chosen figure instead of the standing budget. */
+function setLoad(st, amount, note, now, cycleISO) {
+  const amt = Math.round((Number(amount) || 0) * 100) / 100;
+  if (!(amt >= 0) || !cycleISO) return null;
+  const at = Number.isFinite(now) ? now : Date.now();
+  const gone = loadsInCycle(st, cycleISO);
+  gone.forEach(l => removeLoad(st, l.id, at));
+  const l = { id: uid(), cycle: cycleISO, date: isoOf(new Date(at)), t: at, amount: amt, note: String(note == null ? '' : note).trim().slice(0, 60) || 'Starting allowance' };
+  st.spendLoads = (st.spendLoads || []).concat([l]);
+  return l;
+}
+function removeLoad(st, id, now) {
+  const gone = (st.spendLoads || []).find(l => l.id === id);
+  if (!gone) return null;
+  st.spendLoads = st.spendLoads.filter(l => l.id !== id);
+  st.spendDeleted = (st.spendDeleted || []).filter(t => t.id !== id)
+    .concat([{ id: String(id), t: Number.isFinite(now) ? now : Date.now() }]);
+  return { ...gone };
+}
+function restoreLoad(st, l) {
+  if (!l || !l.id) return false;
+  st.spendDeleted = (st.spendDeleted || []).filter(t => t.id !== l.id);
+  if (!(st.spendLoads || []).some(x => x.id === l.id)) st.spendLoads = (st.spendLoads || []).concat([{ ...l }]);
+  return true;
 }
 function removeSpend(st, id, now) {
   const gone = (st.spends || []).find(s => s.id === id);
@@ -945,7 +1039,8 @@ function restoreSpend(st, sp) {
   return true;
 }
 
-/* Sync merge. Two devices keep both their spends, and a delete stays deleted. */
+/* Sync merge. Two devices keep both their entries, and a delete stays deleted.
+   Spends and allowance parts share one tombstone list; ids are unique across both. */
 function mergeSpends(mine, theirs) {
   const graves = new Map();
   for (const t of [...(theirs.spendDeleted || []), ...(mine.spendDeleted || [])]) {
@@ -953,19 +1048,26 @@ function mergeSpends(mine, theirs) {
     const id = String(t.id), at = Number(t.t) || 0;
     if (!graves.has(id) || graves.get(id).t < at) graves.set(id, { id, t: at });
   }
-  const keep = new Map();
-  for (const s of [...(theirs.spends || []), ...(mine.spends || [])]) {
-    if (!s || !s.id || graves.has(String(s.id)) || keep.has(String(s.id))) continue;
-    keep.set(String(s.id), s);
-  }
-  const spends = [...keep.values()].sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.t || 0) - (b.t || 0));
+  const union = (a, b) => {
+    const keep = new Map();
+    for (const x of [...(a || []), ...(b || [])]) {
+      if (!x || !x.id || graves.has(String(x.id)) || keep.has(String(x.id))) continue;
+      keep.set(String(x.id), x);
+    }
+    return [...keep.values()].sort((p, q) => (p.date || '').localeCompare(q.date || '') || (p.t || 0) - (q.t || 0));
+  };
+  const spends = union(theirs.spends, mine.spends);
+  const spendLoads = union(theirs.spendLoads, mine.spendLoads);
   const spendDeleted = [...graves.values()].sort((a, b) => a.t - b.t);
   // Did this device know something the cloud copy didn't? Then the merged result has to go back up.
-  const theirIds = new Set((theirs.spends || []).map(s => String(s && s.id)));
-  const theirGraves = new Set((theirs.spendDeleted || []).map(t => String(t && t.id)));
-  const changed = spends.length !== theirIds.size || spendDeleted.length !== theirGraves.size
-    || spends.some(s => !theirIds.has(String(s.id))) || spendDeleted.some(t => !theirGraves.has(t.id));
-  return { spends, spendDeleted, changed };
+  const known = list => new Set((list || []).map(x => String(x && x.id)));
+  const theirSpends = known(theirs.spends), theirLoads = known(theirs.spendLoads), theirGraves = known(theirs.spendDeleted);
+  const changed = spends.length !== theirSpends.size || spendLoads.length !== theirLoads.size
+    || spendDeleted.length !== theirGraves.size
+    || spends.some(s => !theirSpends.has(String(s.id)))
+    || spendLoads.some(l => !theirLoads.has(String(l.id)))
+    || spendDeleted.some(t => !theirGraves.has(t.id));
+  return { spends, spendLoads, spendDeleted, changed };
 }
 /* Reading saved spending data back in. People who used Stashday before this
    existed have no budget saved, so they get the default; everything else is kept. */
@@ -980,21 +1082,41 @@ function hydrateSpending(o, now) {
     .filter(x => x.t >= graveCutoff)
     .filter(x => graveSeen.has(x.id) ? false : (graveSeen.add(x.id), true));
   const buried = new Set(spendDeleted.map(x => x.id));
+  const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
   const seen = new Set();
   const spends = (Array.isArray(src.spends) ? src.spends : [])
     .filter(x => x && typeof x === 'object')
+    .map(x => {
+      const o = {
+        id: String(x.id || uid()),
+        date: isDay(x.date) ? String(x.date) : todayISO(),
+        t: Number.isFinite(x.t) ? x.t : 0,
+        amount: clamp0(num(x.amount)),
+        note: String(x.note ?? '').slice(0, 60)
+      };
+      // Only kept when it really points at another cycle; older saves have none.
+      if (isDay(x.cycle)) o.cycle = String(x.cycle);
+      return o;
+    })
+    .filter(x => x.amount > 0 && !buried.has(x.id))
+    .filter(x => seen.has(x.id) ? false : (seen.add(x.id), true));
+  const seenLoad = new Set();
+  const spendLoads = (Array.isArray(src.spendLoads) ? src.spendLoads : [])
+    .filter(x => x && typeof x === 'object' && isDay(x.cycle))
     .map(x => ({
       id: String(x.id || uid()),
-      date: /^\d{4}-\d{2}-\d{2}$/.test(String(x.date || '')) ? String(x.date) : todayISO(),
+      cycle: String(x.cycle),
+      date: isDay(x.date) ? String(x.date) : todayISO(),
       t: Number.isFinite(x.t) ? x.t : 0,
       amount: clamp0(num(x.amount)),
       note: String(x.note ?? '').slice(0, 60)
     }))
-    .filter(x => x.amount > 0 && !buried.has(x.id))
-    .filter(x => seen.has(x.id) ? false : (seen.add(x.id), true));
+    .filter(x => !buried.has(x.id))
+    .filter(x => seenLoad.has(x.id) ? false : (seenLoad.add(x.id), true));
   return {
     spendBudget: hasBudget ? clamp0(num(src.spendBudget)) : DEFAULT_BUDGET,
     spends,
+    spendLoads,
     spendDeleted
   };
 }
@@ -1121,12 +1243,13 @@ function showSyncStatus() {
 // same time keep both entries, and a deleted spend never comes back.
 function applyRemote(state, remoteUpdatedAt, opts) {
   if (window.Sync && Sync.cancel) Sync.cancel();
-  const mine = { spends: S.spends || [], spendDeleted: S.spendDeleted || [] };
+  const mine = { spends: S.spends || [], spendLoads: S.spendLoads || [], spendDeleted: S.spendDeleted || [] };
   S = hydrate(state);
   let pushBack = false;
   if (!(opts && opts.replaceSpends)) {
-    const merged = mergeSpends(mine, { spends: S.spends, spendDeleted: S.spendDeleted });
+    const merged = mergeSpends(mine, { spends: S.spends, spendLoads: S.spendLoads, spendDeleted: S.spendDeleted });
     S.spends = merged.spends;
+    S.spendLoads = merged.spendLoads;
     S.spendDeleted = merged.spendDeleted;
     pushBack = merged.changed;       // this device knew something the cloud copy didn't
   }
@@ -1425,7 +1548,7 @@ function restore(file) {
       const o = JSON.parse(r.result);
       if (!o || typeof o !== 'object' || o.v !== 3) throw 0;
       S = hydrate(o);
-      __allSpends = false; __lastSpendId = null;
+      __allSpends = false; __lastSpendId = null; __spendAhead = false;
       render();
       save();
       toast('Backup restored');
@@ -1574,7 +1697,7 @@ function bigProgHTML(b, cur) {
 
 /* ---------- views ---------- */
 let __allHist = false, __celebrate = false, __lastMoveId = null;
-let __allSpends = false, __lastSpendId = null, __spendBusy = false;
+let __allSpends = false, __lastSpendId = null, __spendBusy = false, __spendAhead = false;
 
 function vHome() {
   const bal = balanceNow(), price = r2(S.goal.price || 0), p = projection(), cur = curMonth(), md = monthData(cur);
@@ -1739,24 +1862,49 @@ function vHome() {
 
 /* Monthly spending card. Day-to-day money, kept well away from the vault. */
 function spendCardHTML() {
-  const today = todayISO(), rw = runway(S, today);
+  const today = todayISO();
+  const start = cycleStartFor(S, today, __spendAhead);
+  const rw = runway(S, today, start);
   const note = paceNote(rw, today, iso => shortDate(dateOf(iso)));
   const pct = rw.over ? 100 : Math.round(rw.pctUsed);
+  const range = `${shortDate(dateOf(rw.start))} – ${shortDate(dateOf(rw.end))}`;
   const headline = rw.over
     ? `<span class="sp-left over">${fmt(fromCents(rw.overC))}</span> <span class="sp-of">over budget</span>`
     : `<span class="sp-left">${fmt(fromCents(rw.remainC))}</span> <span class="sp-of">left of ${fmt(fromCents(rw.budgetC))}</span>`;
   const shown = __allSpends ? rw.inCycle : rw.inCycle.slice(0, 5);
 
   let h = `<section class="card" id="spend-card" aria-label="Monthly spending">
-    <h2><span>Monthly Spending</span><span class="sub-pill">${esc(shortDate(dateOf(rw.start)))} – ${esc(shortDate(dateOf(cycleEnd(today, S.payDay))))}</span></h2>
-    <div class="sp-head">${headline}</div>
-    <div class="sp-bar${rw.over ? ' over' : ''}" role="img" aria-label="${pct}% of budget used${rw.over ? ', over budget' : ''}"><i style="width:${pct}%"></i></div>
+    <h2><span>Monthly Spending</span><span class="sub-pill">${esc(range)}</span></h2>
+    <div class="cyc-seg" role="group" aria-label="Which cycle to plan">
+      <button type="button" class="cyc${__spendAhead ? '' : ' on'}" aria-pressed="${!__spendAhead}" data-cycle="0">This cycle</button>
+      <button type="button" class="cyc${__spendAhead ? ' on' : ''}" aria-pressed="${!!__spendAhead}" data-cycle="1">Next cycle</button>
+    </div>`;
+  if (rw.ahead) h += `<div class="cyc-hint">Planning ahead — spending logged here counts against the ${esc(shortDate(dateOf(rw.start)))} allowance, and the runway stretches to ${esc(shortDate(dateOf(rw.payday)))}.</div>`;
+
+  h += `<div class="sp-head">${headline}</div>
+    <div class="sp-bar${rw.over ? ' over' : ''}" role="img" aria-label="${pct}% of allowance used${rw.over ? ', over budget' : ''}"><i style="width:${pct}%"></i></div>
     <div class="sp-stats">
       <div class="sp-stat"><div class="v">${fmt(fromCents(rw.safeC))}</div><div class="l">Safe / day</div></div>
       <div class="sp-stat"><div class="v">${rw.daysLeft}</div><div class="l">${rw.daysLeft === 1 ? 'Day' : 'Days'} to payday</div></div>
       <div class="sp-stat"><div class="v">${fmt(fromCents(rw.spentC))}</div><div class="l">Spent</div></div>
     </div>`;
   if (note) h += `<div class="sp-pace ${note.kind}"><span class="pi" aria-hidden="true">${note.kind === 'ok' ? '✓' : note.kind === 'bad' ? '!' : note.kind === 'warn' ? '▲' : '·'}</span><span>${esc(note.text)}</span></div>`;
+
+  // Allowance, whole or in parts.
+  h += `<div class="alw">
+    <div class="alw-top">
+      <span class="alw-lbl">Allowance${rw.phased ? ` · ${rw.loads.length} part${rw.loads.length === 1 ? '' : 's'}` : ''}</span>
+      <span class="alw-sum">${fmt(fromCents(rw.budgetC))}</span>
+    </div>`;
+  if (rw.phased) {
+    h += `<ul class="alw-list">`;
+    rw.loads.forEach(l => {
+      h += `<li><span class="alw-amt">+${fmt(l.amount)}</span><span class="alw-note">${l.note ? esc(l.note) : '<span class="muted">Added</span>'}</span><span class="sp-when">${esc(spendWhen(l.date))}</span><button class="x" type="button" title="Remove" aria-label="Remove allowance part ${esc(fmt(l.amount))}" data-del-load="${esc(l.id)}">×</button></li>`;
+    });
+    h += `</ul>`;
+  }
+  h += `<div class="btns" style="margin-top:8px"><button class="btn sm gold-outline" type="button" data-act="addLoad">+ Add to allowance</button><button class="btn sm" type="button" data-act="setLoad">${rw.phased ? 'Reset allowance' : 'Start at a different amount'}</button></div>
+  </div>`;
 
   h += `<div class="sp-form">
       <input class="in sp-amt" id="sp-amt" inputmode="decimal" enterkeyhint="done" autocomplete="off" aria-label="Amount spent" placeholder="0.00">
@@ -1766,7 +1914,7 @@ function spendCardHTML() {
 
   h += `<ul class="sp-list">`;
   if (!rw.count) {
-    h += `<li><div class="empty" style="width:100%">No spending logged yet</div></li>`;
+    h += `<li><div class="empty" style="width:100%">${rw.ahead ? 'Nothing planned for this cycle yet' : 'No spending logged yet'}</div></li>`;
   } else {
     shown.forEach(s => {
       h += `<li class="${s.id === __lastSpendId ? 'new-move' : ''}"><span class="sp-amt-v">−${fmt(s.amount)}</span><span class="sp-txt">${s.note ? esc(s.note) : '<span class="muted">Spend</span>'}</span><span class="sp-when">${esc(spendWhen(s.date))}</span><button class="x" type="button" title="Delete" aria-label="Delete ${esc(s.note || 'spend')} ${esc(fmt(s.amount))}" data-del-spend="${esc(s.id)}">×</button></li>`;
@@ -1774,10 +1922,11 @@ function spendCardHTML() {
     if (rw.count > shown.length) h += `<li><button class="btn" type="button" style="width:100%" data-act="allSpends">Show all ${rw.count}</button></li>`;
   }
   h += `</ul>
-    <div class="small muted" style="margin-top:10px">Separate from your vault. Change the budget in <a class="tlink" href="#" data-tab="plan">Settings</a>.</div>
+    <div class="small muted" style="margin-top:10px">Separate from your vault. Change the standing budget in <a class="tlink" href="#" data-tab="plan">Settings</a>.</div>
   </section>`;
   return h;
 }
+
 const spendWhen = iso => {
   const t = todayISO(), y = shiftISO(t, -1);
   if (iso === t) return 'Today';
@@ -2224,6 +2373,19 @@ document.addEventListener('click', e => {
     return openSheet(`<h3 id="sh-title">Delete this entry?</h3><div class="muted small" style="margin-top:4px">${esc(label)}${note ? ' · ' + esc(note) : ''} (${fmt(gone.amount)}).${hasRepays ? ' Its linked repayment entry will also be removed so your savings balance stays accurate.' : ''}</div>
       <div class="btns"><button class="btn" data-act="close">Cancel</button><button class="btn danger-fill" data-act="confirmDelMove" data-id="${esc(gone.id)}">Delete</button></div>`);
   }
+  if (d.cycle !== undefined) {
+    __spendAhead = d.cycle === '1';
+    __allSpends = false; __lastSpendId = null;
+    return render();
+  }
+  if (d.delLoad) {
+    const gone = removeLoad(S, d.delLoad);
+    if (!gone) return;
+    save(); render();
+    return undoToast('Removed ' + fmt(gone.amount), () => {
+      restoreLoad(S, gone); save(); render(); toast('Put back');
+    });
+  }
   if (d.delSpend) {
     const gone = removeSpend(S, d.delSpend);
     if (!gone) return;
@@ -2342,14 +2504,45 @@ document.addEventListener('click', e => {
       if (__spendBusy) return;                       // a double tap must not save twice
       const amtEl = $('#sp-amt'), noteEl = $('#sp-note');
       if (!amtEl) return;
-      const sp = logSpend(S, num(amtEl.value), noteEl ? noteEl.value : '', Date.now());
+      const cycleISO = cycleStartFor(S, todayISO(), __spendAhead);
+      const sp = logSpend(S, num(amtEl.value), noteEl ? noteEl.value : '', Date.now(), cycleISO);
       if (!sp) { toast('Enter an amount'); return amtEl.focus(); }
       __spendBusy = true; setTimeout(() => { __spendBusy = false; }, 400);
       __lastSpendId = sp.id; __allSpends = false;
       save(); render();
       const el = $('#sp-amt'); if (el) el.focus();
-      const rw = runway(S, todayISO());
+      const rw = runway(S, todayISO(), cycleISO);
       return toast(rw.over ? fmt(fromCents(rw.overC)) + ' over budget' : fmt(fromCents(rw.remainC)) + ' left');
+    }
+    case 'addLoad': {
+      const start = cycleStartFor(S, todayISO(), __spendAhead);
+      return openSheet(`<h3 id="sh-title">Add to allowance</h3><div class="muted small">Top up the ${esc(shortDate(dateOf(start)))} – ${esc(shortDate(dateOf(shiftISO(cycleNextPay(start, S.payDay), -1))))} allowance. Your vault is not touched.</div>
+        <input class="in amount-in" id="sh-amt" aria-label="Amount to add" inputmode="decimal" placeholder="0" style="margin-top:12px">
+        <label class="f" for="sh-note">Note (optional)</label><input class="in" id="sh-note" maxlength="60" placeholder="e.g. second half">
+        <div class="btns"><button class="btn" data-act="close">Cancel</button><button class="btn gold" data-act="confirmAddLoad">Add</button></div>`);
+    }
+    case 'confirmAddLoad': {
+      const amt = clamp0(num($('#sh-amt').value));
+      if (amt <= 0) return toast('Enter an amount');
+      const start = cycleStartFor(S, todayISO(), __spendAhead);
+      addLoad(S, amt, $('#sh-note').value, Date.now(), start);
+      save(); closeSheet(); render();
+      return toast('Allowance now ' + fmt(fromCents(budgetCentsFor(S, start))));
+    }
+    case 'setLoad': {
+      const start = cycleStartFor(S, todayISO(), __spendAhead);
+      const cur = fromCents(budgetCentsFor(S, start));
+      return openSheet(`<h3 id="sh-title">Starting allowance</h3><div class="muted small">What this cycle starts with. You can add more to it later. Your vault is not touched.</div>
+        <input class="in amount-in" id="sh-amt" aria-label="Starting allowance" inputmode="decimal" value="${cur}" style="margin-top:12px">
+        <div class="btns"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="confirmSetLoad">Save</button></div>`);
+    }
+    case 'confirmSetLoad': {
+      const v = $('#sh-amt').value;
+      if (v.trim() === '') return toast('Enter an amount');
+      const start = cycleStartFor(S, todayISO(), __spendAhead);
+      setLoad(S, clamp0(num(v)), '', Date.now(), start);
+      save(); closeSheet(); render();
+      return toast('Allowance set to ' + fmt(fromCents(budgetCentsFor(S, start))));
     }
     case 'allSpends': __allSpends = true; return render();
     case 'allHist': __allHist = true; return render();
@@ -2391,7 +2584,7 @@ document.addEventListener('click', e => {
     case 'reset': return openSheet(`<h3 id="sh-title">Erase everything?</h3><div class="muted small" style="margin-top:4px">Deletes your lists, savings history and settings${window.Sync && Sync.user ? ', on this device and in your Google account' : ' on this device'}. Can’t be undone.</div><div class="btns"><button class="btn" data-act="close">Cancel</button><button class="btn danger-fill" data-act="confirmReset">Erase</button></div>`);
     case 'confirmReset':
       if (window.Sync && Sync.cancel) Sync.cancel();
-      S = DEFAULT(); __prevBal = null; __allHist = false; viewMonth = null; __lastTab = null; __celebrate = false; __lastMoveId = null; __allSpends = false; __lastSpendId = null;
+      S = DEFAULT(); __prevBal = null; __allHist = false; viewMonth = null; __lastTab = null; __celebrate = false; __lastMoveId = null; __allSpends = false; __lastSpendId = null; __spendAhead = false;
       try { localStorage.removeItem('stashday.uid'); } catch (_) {}
       save(); closeSheet(); render(); if (window.Sync && Sync.user) Sync.deleteCloud(true); return toast('Erased');
   }
